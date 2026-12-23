@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Home lab monitor</title>
+<style>
+body{margin:0;padding:24px;background:#11151c;color:#dde3ea;font:14px system-ui,sans-serif}
+h1{font-size:20px;margin:0 0 16px}h2{font-size:15px;margin:24px 0 8px}
+.stats{display:flex;gap:32px;flex-wrap:wrap}.stats b{display:block;font-size:30px}
+table{border-collapse:collapse;width:100%}td{padding:3px 12px 3px 0;border-bottom:1px solid #232a35}
+svg{width:100%;max-width:900px}text{fill:#dde3ea;font-size:12px}
+.block{color:#ff6b6b}.up{color:#5fd38d}.down{color:#ff6b6b}.wrap{overflow-x:auto}
+</style></head><body>
+<h1>Home lab monitor <small id="state"></small></h1>
+<div class="stats"><div><b id="total">0</b>events (5 min)</div><div><b id="blocked" class="block">0</b>blocked</div>
+<div><b id="auth_failures">0</b>failed logins</div></div>
+<h2>Devices</h2><div id="devices">none configured</div>
+<h2>Firewall traffic (green allowed, red blocked)</h2><svg id="flows"></svg>
+<h2>Top blocked sources</h2><table id="top"></table>
+<h2>Latest events</h2><div class="wrap"><table id="recent"></table></div>
+<script>
+// Log content comes from the network: only ever insert it with textContent.
+const $ = id => document.getElementById(id)
+function rows(table, data) {
+  table.replaceChildren(...data.map(cells => {
+    const tr = document.createElement('tr')
+    for (const [value, cls] of cells) {
+      const td = tr.insertCell(); td.textContent = value ?? ''; td.className = cls || ''
+    }
+    return tr
+  }))
+}
+function svg(tag, attrs, text) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag)
+  for (const k in attrs) e.setAttribute(k, attrs[k])
+  if (text) e.textContent = text
+  return e
+}
+function drawFlows(flows) {
+  const src = [...new Set(flows.map(f => f[0]))], dst = [...new Set(flows.map(f => f[1]))]
+  const h = Math.max(src.length, dst.length, 1) * 30 + 10
+  const y = (list, v) => (list.indexOf(v) + .5) * (h / list.length)
+  const out = $('flows'); out.setAttribute('viewBox', `0 0 900 ${h}`); out.replaceChildren()
+  for (const [s, d, action, n] of flows) {
+    const line = svg('path', {d: `M180 ${y(src, s)} C450 ${y(src, s)} 450 ${y(dst, d)} 720 ${y(dst, d)}`,
+      fill: 'none', stroke: action === 'block' ? '#ff6b6b' : '#5fd38d', opacity: .7,
+      'stroke-width': Math.min(1 + Math.log2(n), 8), 'stroke-dasharray': '10 6'})
+    line.append(svg('animate', {attributeName: 'stroke-dashoffset', from: 16, to: 0, dur: '0.8s', repeatCount: 'indefinite'}))
+    out.append(line)
+  }
+  src.forEach(v => out.append(svg('text', {x: 170, y: y(src, v) + 4, 'text-anchor': 'end'}, v)))
+  dst.forEach(v => out.append(svg('text', {x: 730, y: y(dst, v) + 4}, v)))
+}
+let lastFlows
+async function refresh() {
+  try {
+    const s = await (await fetch('/api/state')).json()
+    for (const k of ['total', 'blocked', 'auth_failures']) $(k).textContent = s[k]
+    const devices = Object.entries(s.devices)
+    if (devices.length) $('devices').replaceChildren(...devices.map(([name, state]) => {
+      const e = document.createElement('span'); e.textContent = `${name}: ${state}  `; e.className = state; return e
+    }))
+    const flows = JSON.stringify(s.flows)
+    if (flows !== lastFlows) { drawFlows(s.flows); lastFlows = flows }
+    rows($('top'), s.top_blocked.map(([ip, n]) => [[ip], [n]]))
+    rows($('recent'), s.recent.map(e => [[new Date(e.time * 1000).toLocaleTimeString()], [e.device], [e.severity],
+      [e.action || e.category, e.action === 'block' ? 'block' : ''], [e.message]]))
+    $('state').textContent = ''
+  } catch { $('state').textContent = '(disconnected)' }
+  setTimeout(refresh, 2000)
+}
+refresh()
+</script></body></html>
