@@ -2,9 +2,8 @@
 
 A lightweight, self-hosted monitor for a home lab: it receives syslog from your devices, checks that they are reachable and shows firewall traffic live in the browser. Python standard library only.
 
-![Dashboard with synthetic data](docs/dashboard.png)
+![Live dashboard with synthetic traffic](docs/demo.gif)
 
-[Short video of the live dashboard](docs/demo.mp4) (synthetic traffic)
 
 ## Features
 
