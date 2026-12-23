@@ -4,6 +4,8 @@ A lightweight, self-hosted monitor for a home lab: it receives syslog from your 
 
 ![Dashboard with synthetic data](docs/dashboard.png)
 
+[Short video of the live dashboard](docs/demo.mp4) (synthetic traffic)
+
 ## Features
 
 - Syslog collector (UDP) with netfilter firewall log parsing (iptables, nftables, UFW)

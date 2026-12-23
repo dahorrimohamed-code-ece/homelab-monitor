@@ -1,32 +1,43 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Home lab monitor</title>
+<link rel="icon" href="data:,"><title>Home lab monitor</title>
 <style>
-body{margin:0;padding:24px;background:#11151c;color:#dde3ea;font:14px system-ui,sans-serif}
-h1{font-size:20px;margin:0 0 16px}h2{font-size:15px;margin:24px 0 8px}
-.stats{display:flex;gap:32px;flex-wrap:wrap}.stats b{display:block;font-size:30px}
-table{border-collapse:collapse;width:100%}td{padding:3px 12px 3px 0;border-bottom:1px solid #232a35}
-svg{width:100%;max-width:900px}text{fill:#dde3ea;font-size:12px}
-.block{color:#ff6b6b}.up{color:#5fd38d}.down{color:#ff6b6b}.wrap{overflow-x:auto}
+:root{--bg:#0b0f17;--panel:#121826;--line:#222b3d;--text:#e6ebf4;--muted:#8b96ab;--ok:#3ddc97;--bad:#ff5d6c;--warn:#ffc145;--info:#5aa9ff}
+*{box-sizing:border-box}body{margin:0;padding:20px;background:var(--bg);color:var(--text);font:14px/1.4 system-ui,sans-serif}
+header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}h1{font-size:19px;margin:0}
+.pill{border:1px solid var(--line);border-radius:99px;padding:3px 11px;color:var(--muted);font-size:12px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ok);margin-right:6px;animation:pulse 1.4s infinite}
+.off .dot{background:var(--bad)}@keyframes pulse{50%{opacity:.3}}
+.up{color:var(--ok)}.down{color:var(--bad)}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(4,1fr)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;min-width:0}
+h2{font-size:12px;font-weight:600;color:var(--muted);margin:0 0 8px}
+.big{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums}.big.bad{color:var(--bad)}.big.warn{color:var(--warn)}
+.wide{grid-column:span 3}.full{grid-column:span 4}
+svg{width:100%;height:260px}svg text{fill:var(--text);font:12px ui-monospace,monospace}
+.bar{margin-bottom:12px;font:12px ui-monospace,monospace}.bar div{display:flex;justify-content:space-between}
+.bar i{display:block;height:6px;border-radius:9px;background:var(--bad);margin-top:5px;transition:width .5s}
+.wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font:12px ui-monospace,monospace;white-space:nowrap}
+td,th{padding:5px 14px 5px 0;border-bottom:1px solid var(--line);text-align:left}th{color:var(--muted);font-weight:500}
+.tag{display:inline-block;min-width:74px;text-align:center;border-radius:6px;padding:1px 8px;background:#1d2536;color:var(--info)}
+.tag.allow{color:var(--ok);background:#10301f}.tag.block{color:var(--bad);background:#35161d}.tag.auth_failure{color:var(--warn);background:#33270f}
+@media(max-width:800px){.grid{grid-template-columns:repeat(2,1fr)}.wide,.full{grid-column:span 2}}
 </style></head><body>
-<h1>Home lab monitor <small id="state"></small></h1>
-<div class="stats"><div><b id="total">0</b>events (5 min)</div><div><b id="blocked" class="block">0</b>blocked</div>
-<div><b id="auth_failures">0</b>failed logins</div></div>
-<h2>Devices</h2><div id="devices">none configured</div>
-<h2>Firewall traffic (green allowed, red blocked)</h2><svg id="flows"></svg>
-<h2>Top blocked sources</h2><table id="top"></table>
-<h2>Latest events</h2><div class="wrap"><table id="recent"></table></div>
+<header><h1>Home lab monitor</h1><span class="pill" id="state"><span class="dot"></span><span id="status">Live</span></span><span id="devices"></span></header>
+<main class="grid">
+  <section class="panel"><h2>Events, last 5 minutes</h2><div class="big" id="total">0</div></section>
+  <section class="panel"><h2>Blocked connections</h2><div class="big bad" id="blocked">0</div></section>
+  <section class="panel"><h2>Failed logins</h2><div class="big warn" id="auth_failures">0</div></section>
+  <section class="panel"><h2>Share blocked</h2><div class="big" id="share">0%</div></section>
+  <section class="panel wide"><h2>Firewall traffic: <span class="up">allowed</span> / <span class="down">blocked</span></h2><svg id="flows" viewBox="0 0 800 260"></svg></section>
+  <section class="panel"><h2>Top blocked sources</h2><div id="top"></div></section>
+  <section class="panel full"><h2>Latest events</h2><div class="wrap"><table><thead><tr><th>Time</th><th>Type</th><th>Source</th><th>Destination</th><th>Detail</th></tr></thead><tbody id="recent"></tbody></table></div></section>
+</main>
 <script>
 // Log content comes from the network: only ever insert it with textContent.
 const $ = id => document.getElementById(id)
-function rows(table, data) {
-  table.replaceChildren(...data.map(cells => {
-    const tr = document.createElement('tr')
-    for (const [value, cls] of cells) {
-      const td = tr.insertCell(); td.textContent = value ?? ''; td.className = cls || ''
-    }
-    return tr
-  }))
+function el(tag, cls, text) {
+  const e = document.createElement(tag); e.className = cls || ''; e.textContent = text ?? ''; return e
 }
 function svg(tag, attrs, text) {
   const e = document.createElementNS('http://www.w3.org/2000/svg', tag)
@@ -34,38 +45,51 @@ function svg(tag, attrs, text) {
   if (text) e.textContent = text
   return e
 }
+let drawn
 function drawFlows(flows) {
-  const src = [...new Set(flows.map(f => f[0]))], dst = [...new Set(flows.map(f => f[1]))]
-  const h = Math.max(src.length, dst.length, 1) * 30 + 10
-  const y = (list, v) => (list.indexOf(v) + .5) * (h / list.length)
-  const out = $('flows'); out.setAttribute('viewBox', `0 0 900 ${h}`); out.replaceChildren()
-  for (const [s, d, action, n] of flows) {
-    const line = svg('path', {d: `M180 ${y(src, s)} C450 ${y(src, s)} 450 ${y(dst, d)} 720 ${y(dst, d)}`,
-      fill: 'none', stroke: action === 'block' ? '#ff6b6b' : '#5fd38d', opacity: .7,
-      'stroke-width': Math.min(1 + Math.log2(n), 8), 'stroke-dasharray': '10 6'})
-    line.append(svg('animate', {attributeName: 'stroke-dashoffset', from: 16, to: 0, dur: '0.8s', repeatCount: 'indefinite'}))
-    out.append(line)
-  }
-  src.forEach(v => out.append(svg('text', {x: 170, y: y(src, v) + 4, 'text-anchor': 'end'}, v)))
-  dst.forEach(v => out.append(svg('text', {x: 730, y: y(dst, v) + 4}, v)))
+  // Sorted addresses keep nodes in place; redraw only when the set of links changes.
+  const links = flows.map(f => f.slice(0, 3).join()).sort().join('|')
+  if (links === drawn) return
+  drawn = links
+  const src = [...new Set(flows.map(f => f[0]))].sort(), dst = [...new Set(flows.map(f => f[1]))].sort()
+  const y = (list, v) => (list.indexOf(v) + .5) * (260 / list.length)
+  const out = $('flows'); out.replaceChildren()
+  flows.forEach(([s, d, action, n], i) => {
+    const color = action === 'block' ? 'var(--bad)' : 'var(--ok)'
+    const path = `M150 ${y(src, s)} C400 ${y(src, s)} 400 ${y(dst, d)} 650 ${y(dst, d)}`
+    out.append(svg('path', {d: path, fill: 'none', stroke: color, opacity: .25, 'stroke-width': Math.min(1 + Math.log2(n), 6)}))
+    const packet = svg('circle', {r: 3.5, fill: color})
+    packet.append(svg('animateMotion', {path, dur: (1.6 + i % 4 * .35) + 's', begin: -(i % 7) * .3 + 's', repeatCount: 'indefinite'}))
+    out.append(packet)
+  })
+  for (const [list, x, anchor] of [[src, 140, 'end'], [dst, 660, 'start']])
+    for (const v of list) out.append(svg('text', {x, y: y(list, v) + 4, 'text-anchor': anchor}, v))
 }
-let lastFlows
+const bars = new Map()
 async function refresh() {
   try {
     const s = await (await fetch('/api/state')).json()
     for (const k of ['total', 'blocked', 'auth_failures']) $(k).textContent = s[k]
-    const devices = Object.entries(s.devices)
-    if (devices.length) $('devices').replaceChildren(...devices.map(([name, state]) => {
-      const e = document.createElement('span'); e.textContent = `${name}: ${state}  `; e.className = state; return e
+    $('share').textContent = (s.total ? Math.round(100 * s.blocked / s.total) : 0) + '%'
+    $('devices').replaceChildren(...Object.entries(s.devices).map(([name, state]) => el('span', 'pill ' + state, `${name}: ${state}`)))
+    drawFlows(s.flows)
+    const max = Math.max(1, ...s.top_blocked.map(t => t[1]))
+    $('top').replaceChildren(...s.top_blocked.map(([ip, n]) => {
+      const box = el('div', 'bar'), row = el('div'), bar = el('i')
+      row.append(el('span', '', ip), el('b', '', n)); bar.style.width = 100 * n / max + '%'
+      box.append(row, bar); return box
     }))
-    const flows = JSON.stringify(s.flows)
-    if (flows !== lastFlows) { drawFlows(s.flows); lastFlows = flows }
-    rows($('top'), s.top_blocked.map(([ip, n]) => [[ip], [n]]))
-    rows($('recent'), s.recent.map(e => [[new Date(e.time * 1000).toLocaleTimeString()], [e.device], [e.severity],
-      [e.action || e.category, e.action === 'block' ? 'block' : ''], [e.message]]))
-    $('state').textContent = ''
-  } catch { $('state').textContent = '(disconnected)' }
-  setTimeout(refresh, 2000)
+    $('recent').replaceChildren(...s.recent.slice(0, 9).map(e => {
+      const tr = el('tr'), type = e.action || e.category
+      const tag = el('td'); tag.append(el('span', 'tag ' + type, type.replace('_', ' ')))
+      const dest = e.dst ? e.dst + (e.dport ? ':' + e.dport : '') : ''
+      tr.append(el('td', '', new Date(e.time * 1000).toLocaleTimeString('en-GB')), tag,
+        el('td', '', e.src || e.device), el('td', '', dest), el('td', '', e.src ? e.proto : e.message))
+      return tr
+    }))
+    $('state').classList.remove('off'); $('status').textContent = 'Live'
+  } catch { $('state').classList.add('off'); $('status').textContent = 'Disconnected' }
+  setTimeout(refresh, 1000)
 }
 refresh()
 </script></body></html>
